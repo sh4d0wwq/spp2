@@ -1,11 +1,18 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import bcrypt from "bcryptjs";
 import pg from "pg";
 import { DATABASE_URL, UPLOAD_DIR } from "./config.js";
 
 export const pool = new pg.Pool({
   connectionString: DATABASE_URL,
 });
+
+const SEED_USERS = [
+  { email: "reader@bookshelf.local", password: "Reader123!", role: "reader" },
+  { email: "librarian@bookshelf.local", password: "Librarian123!", role: "librarian" },
+  { email: "admin@bookshelf.local", password: "Admin123!", role: "admin" },
+];
 
 const SEED_BOOKS = [
   {
@@ -78,6 +85,25 @@ export async function waitForDb(attempts = 30) {
   throw lastError || new Error("Не удалось подключиться к базе данных");
 }
 
+export async function withTransaction(work) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await work(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    try {
+      await client.query("ROLLBACK");
+    } catch {
+      // Откат уже невозможен — наружу уходит исходная ошибка.
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 export async function initDb() {
   await fs.mkdir(UPLOAD_DIR, { recursive: true });
 
@@ -95,6 +121,69 @@ export async function initDb() {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS users (
+      id SERIAL PRIMARY KEY,
+      email VARCHAR(255) UNIQUE NOT NULL,
+      password_hash VARCHAR(255) NOT NULL,
+      role VARCHAR(20) NOT NULL CHECK (role IN ('reader', 'librarian', 'admin')),
+      failed_attempts INTEGER NOT NULL DEFAULT 0,
+      locked_until TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS sessions (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      token_hash VARCHAR(64) NOT NULL UNIQUE,
+      expires_at TIMESTAMPTZ NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      ip VARCHAR(64),
+      user_agent VARCHAR(255),
+      revoked_at TIMESTAMPTZ
+    )
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS password_resets (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      token_hash VARCHAR(64) NOT NULL UNIQUE,
+      expires_at TIMESTAMPTZ NOT NULL,
+      used_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS security_events (
+      id SERIAL PRIMARY KEY,
+      kind VARCHAR(32) NOT NULL,
+      email VARCHAR(255),
+      ip VARCHAR(64) NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS security_events_lookup_idx
+      ON security_events (kind, ip, created_at)
+  `);
+
+  const users = await pool.query("SELECT COUNT(*)::int AS count FROM users");
+  if (users.rows[0].count === 0) {
+    for (const user of SEED_USERS) {
+      const passwordHash = await bcrypt.hash(user.password, 10);
+      await pool.query(
+        "INSERT INTO users (email, password_hash, role) VALUES ($1, $2, $3)",
+        [user.email, passwordHash, user.role],
+      );
+    }
+  }
 
   const { rows } = await pool.query("SELECT COUNT(*)::int AS count FROM books");
   if (rows[0].count === 0) {

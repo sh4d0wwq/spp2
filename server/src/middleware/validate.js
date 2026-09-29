@@ -1,4 +1,5 @@
 import { GENRES } from "../config.js";
+import { HttpError } from "../httpError.js";
 
 const TITLE_MAX = 200;
 const AUTHOR_MAX = 150;
@@ -79,13 +80,15 @@ export function validateBookPayload(body, { required = true } = {}) {
   return { errors, data };
 }
 
-export function validateIdParam(req, res, next) {
+export function validateIdParam(req, _res, next) {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
-    return res.status(400).json({
-      message: "Некорректный идентификатор",
-      errors: [{ field: "id", message: "id должен быть положительным целым числом" }],
-    });
+    return next(
+      new HttpError(400, "Некорректный идентификатор", {
+        code: "VALIDATION_ERROR",
+        errors: [{ field: "id", message: "id должен быть положительным целым числом" }],
+      }),
+    );
   }
   req.bookId = id;
   return next();

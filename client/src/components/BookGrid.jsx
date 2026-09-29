@@ -2,6 +2,9 @@ export default function BookGrid({
   books,
   loading,
   selectedId,
+  canWrite = false,
+  canDelete = false,
+  emptyText = "Добавьте первую книгу или измените параметры поиска.",
   onSelect,
   onEdit,
   onDelete,
@@ -27,7 +30,7 @@ export default function BookGrid({
       <div className="empty">
         <div className="empty-art" aria-hidden="true" />
         <h2>Полка пуста</h2>
-        <p>Добавьте первую книгу или измените параметры поиска.</p>
+        <p>{emptyText}</p>
       </div>
     );
   }
@@ -63,16 +66,16 @@ export default function BookGrid({
               <button type="button" onClick={() => onSelect(book)}>
                 Подробнее
               </button>
-              <button type="button" onClick={() => onEdit(book)}>
-                Изменить
-              </button>
-              <button
-                className="danger"
-                type="button"
-                onClick={() => onDelete(book)}
-              >
-                Удалить
-              </button>
+              {canWrite ? (
+                <button type="button" onClick={() => onEdit(book)}>
+                  Изменить
+                </button>
+              ) : null}
+              {canDelete ? (
+                <button className="danger" type="button" onClick={() => onDelete(book)}>
+                  Удалить
+                </button>
+              ) : null}
             </div>
           </div>
         </article>

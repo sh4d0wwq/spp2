@@ -1,19 +1,41 @@
-export function notFoundHandler(_req, res) {
-  res.status(404).json({ message: "Маршрут не найден" });
+import { HttpError, describeError } from "../httpError.js";
+import { logger } from "../logger.js";
+
+export function notFoundHandler(_req, _res, next) {
+  next(new HttpError(404, "Маршрут не найден", { code: "NOT_FOUND" }));
 }
 
-export function errorHandler(error, _req, res, _next) {
-  if (error instanceof SyntaxError && error.status === 400 && "body" in error) {
-    return res.status(400).json({
-      message: "Некорректный JSON",
-      errors: [{ field: "body", message: "Тело запроса должно быть валидным JSON" }],
-    });
+export function errorHandler(error, req, res, _next) {
+  const described = describeError(error);
+
+  if (described.unexpected) {
+    logger.error(
+      {
+        requestId: req.id,
+        err: {
+          message: error.message,
+          code: error.code,
+          stack: error.stack,
+        },
+      },
+      "request_failed",
+    );
   }
 
-  console.error(error);
-  const status = error.status || 500;
-  return res.status(status).json({
-    message: status === 500 ? "Внутренняя ошибка сервера" : error.message,
-  });
-}
+  if (res.headersSent) return;
 
+  if (described.status === 401) {
+    res.setHeader("WWW-Authenticate", "Bearer");
+  }
+  if (described.retryAfter) {
+    res.setHeader("Retry-After", String(described.retryAfter));
+  }
+
+  const body = {
+    message: described.message,
+    code: described.code,
+    requestId: req.id || null,
+  };
+  if (described.errors?.length) body.errors = described.errors;
+  res.status(described.status).json(body);
+}

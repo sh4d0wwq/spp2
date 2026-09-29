@@ -1,21 +1,34 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  clearToken,
   createBook,
   deleteBook,
   fieldMap,
   getBooks,
   getGenres,
+  getMe,
+  getToken,
+  logout,
   updateBook,
 } from "./api.js";
+import AuthScreen from "./components/AuthScreen.jsx";
 import BookDetails from "./components/BookDetails.jsx";
 import BookForm from "./components/BookForm.jsx";
 import BookGrid from "./components/BookGrid.jsx";
 import ConfirmDialog from "./components/ConfirmDialog.jsx";
+import SessionsPanel from "./components/SessionsPanel.jsx";
 import Toast from "./components/Toast.jsx";
+import UsersPanel from "./components/UsersPanel.jsx";
+import { ROLE_LABEL, canDeleteBooks, canManageUsers, canWriteBooks } from "./roles.js";
 
 const EMPTY_FILTERS = { search: "", genre: "", sort: "createdAt" };
 
 export default function App() {
+  const [resetToken, setResetToken] = useState(
+    () => new URLSearchParams(window.location.search).get("reset") || "",
+  );
+  const [user, setUser] = useState(null);
+  const [booting, setBooting] = useState(true);
   const [books, setBooks] = useState([]);
   const [genres, setGenres] = useState([]);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
@@ -29,6 +42,8 @@ export default function App() {
   const [saving, setSaving] = useState(false);
   const [pendingDelete, setPendingDelete] = useState(null);
   const [toast, setToast] = useState(null);
+  const [sessionsOpen, setSessionsOpen] = useState(false);
+  const [usersOpen, setUsersOpen] = useState(false);
 
   const showToast = useCallback((type, text) => {
     setToast({ type, text, id: Date.now() });
@@ -53,14 +68,52 @@ export default function App() {
   }, [filters]);
 
   useEffect(() => {
-    getGenres()
-      .then((data) => setGenres(data.items))
-      .catch(() => setGenres([]));
+    let cancelled = false;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("reset") || !getToken()) {
+      setBooting(false);
+      return undefined;
+    }
+    getMe()
+      .then((nextUser) => {
+        if (!cancelled) setUser(nextUser);
+      })
+      .catch(() => {
+        clearToken();
+        if (!cancelled) setUser(null);
+      })
+      .finally(() => {
+        if (!cancelled) setBooting(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
+    function handleForcedLogout() {
+      setUser(null);
+      setBooks([]);
+      setSelected(null);
+      setSessionsOpen(false);
+      setUsersOpen(false);
+      showToast("error", "Сессия завершена. Войдите снова.");
+    }
+    window.addEventListener("auth:logout", handleForcedLogout);
+    return () => window.removeEventListener("auth:logout", handleForcedLogout);
+  }, [showToast]);
+
+  useEffect(() => {
+    if (!user) return;
+    getGenres()
+      .then((data) => setGenres(data.items))
+      .catch(() => setGenres([]));
+  }, [user]);
+
+  useEffect(() => {
+    if (!user) return;
     loadBooks();
-  }, [loadBooks]);
+  }, [user, loadBooks]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -77,11 +130,33 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [toast]);
 
+  const canWrite = canWriteBooks(user?.role);
+  const canDelete = canDeleteBooks(user?.role);
+  const canManage = canManageUsers(user?.role);
+
   const stats = useMemo(() => {
     const uniqueAuthors = new Set(books.map((book) => book.author)).size;
     const withCover = books.filter((book) => book.coverUrl).length;
     return { total: books.length, uniqueAuthors, withCover };
   }, [books]);
+
+  function clearResetQuery() {
+    setResetToken("");
+    window.history.replaceState({}, "", window.location.pathname);
+  }
+
+  async function resumeSession() {
+    if (!getToken()) return;
+    setBooting(true);
+    try {
+      setUser(await getMe());
+    } catch {
+      clearToken();
+      setUser(null);
+    } finally {
+      setBooting(false);
+    }
+  }
 
   function openCreate() {
     setFormError("");
@@ -109,9 +184,7 @@ export default function App() {
     } catch (error) {
       setFormError(error.message);
       setFormFieldErrors(fieldMap(error.errors));
-      if (error.status === 404) {
-        showToast("error", error.message);
-      }
+      if (error.status === 404) showToast("error", error.message);
     } finally {
       setSaving(false);
     }
@@ -132,6 +205,41 @@ export default function App() {
     }
   }
 
+  async function handleLogout() {
+    await logout();
+    setUser(null);
+    setBooks([]);
+    setSelected(null);
+    setSessionsOpen(false);
+    setUsersOpen(false);
+    showToast("success", "Сессия завершена");
+  }
+
+  if (booting) {
+    return (
+      <div className="app">
+        <p className="boot">Проверяем сессию…</p>
+      </div>
+    );
+  }
+
+  if (resetToken) {
+    return (
+      <AuthScreen
+        resetToken={resetToken}
+        onAuthenticated={setUser}
+        onCancelReset={() => {
+          clearResetQuery();
+          resumeSession();
+        }}
+      />
+    );
+  }
+
+  if (!user) {
+    return <AuthScreen onAuthenticated={setUser} />;
+  }
+
   return (
     <div className="app">
       <header className="topbar">
@@ -143,9 +251,26 @@ export default function App() {
             <h1>Книжная полка</h1>
           </div>
         </div>
-        <button className="btn btn-primary" type="button" onClick={openCreate}>
-          Добавить книгу
-        </button>
+        <div className="top-actions">
+          <span className="role-badge">{ROLE_LABEL[user.role] || user.role}</span>
+          <span className="user-mail">{user.email}</span>
+          <button className="btn btn-ghost" type="button" onClick={() => setSessionsOpen(true)}>
+            Сессии
+          </button>
+          {canManage ? (
+            <button className="btn btn-ghost" type="button" onClick={() => setUsersOpen(true)}>
+              Пользователи
+            </button>
+          ) : null}
+          {canWrite ? (
+            <button className="btn btn-primary" type="button" onClick={openCreate}>
+              Добавить книгу
+            </button>
+          ) : null}
+          <button className="btn btn-ghost" type="button" onClick={handleLogout}>
+            Выйти
+          </button>
+        </div>
       </header>
 
       <section className="toolbar">
@@ -220,6 +345,13 @@ export default function App() {
         books={books}
         loading={loading}
         selectedId={selected?.id}
+        canWrite={canWrite}
+        canDelete={canDelete}
+        emptyText={
+          canWrite
+            ? "Добавьте первую книгу или измените параметры поиска."
+            : "Измените параметры поиска или попросите библиотекаря добавить книгу."
+        }
         onSelect={setSelected}
         onEdit={openEdit}
         onDelete={setPendingDelete}
@@ -228,6 +360,8 @@ export default function App() {
       {selected ? (
         <BookDetails
           book={selected}
+          canWrite={canWrite}
+          canDelete={canDelete}
           onClose={() => setSelected(null)}
           onEdit={() => openEdit(selected)}
           onDelete={() => setPendingDelete(selected)}
@@ -257,13 +391,23 @@ export default function App() {
         />
       ) : null}
 
-      {toast ? (
-        <Toast
-          type={toast.type}
-          text={toast.text}
-          onClose={() => setToast(null)}
+      {sessionsOpen ? (
+        <SessionsPanel
+          isAdmin={canManage}
+          onClose={() => setSessionsOpen(false)}
+          onCurrentRevoked={() => {
+            setUser(null);
+            setBooks([]);
+            setSelected(null);
+            setSessionsOpen(false);
+            showToast("success", "Текущая сессия завершена");
+          }}
         />
       ) : null}
+
+      {usersOpen ? <UsersPanel currentUserId={user.id} onClose={() => setUsersOpen(false)} /> : null}
+
+      {toast ? <Toast type={toast.type} text={toast.text} onClose={() => setToast(null)} /> : null}
     </div>
   );
 }

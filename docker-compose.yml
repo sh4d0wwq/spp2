@@ -21,6 +21,14 @@ services:
       DATABASE_URL: postgres://bookshelf:bookshelf@db:5432/bookshelf
       PORT: 3000
       UPLOAD_DIR: /app/uploads
+      TOKEN_SECRET: lab3-bookshelf-secret
+      TOKEN_TTL_SECONDS: 1800
+      SESSION_IDLE_SECONDS: 1200
+      MAX_SESSIONS: 3
+      MAX_FAILED_ATTEMPTS: 5
+      LOCK_MINUTES: 15
+      APP_PUBLIC_URL: http://localhost:8080
+      LOG_LEVEL: info
     volumes:
       - uploads:/app/uploads
     depends_on:

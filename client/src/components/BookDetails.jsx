@@ -9,7 +9,14 @@ function formatDate(value) {
   });
 }
 
-export default function BookDetails({ book, onClose, onEdit, onDelete }) {
+export default function BookDetails({
+  book,
+  canWrite = false,
+  canDelete = false,
+  onClose,
+  onEdit,
+  onDelete,
+}) {
   return (
     <div className="drawer-backdrop" onClick={onClose} role="presentation">
       <aside
@@ -48,14 +55,20 @@ export default function BookDetails({ book, onClose, onEdit, onDelete }) {
             <dd>{formatDate(book.updatedAt)}</dd>
           </div>
         </dl>
-        <div className="drawer-actions">
-          <button className="btn btn-primary" type="button" onClick={onEdit}>
-            Редактировать
-          </button>
-          <button className="btn btn-danger" type="button" onClick={onDelete}>
-            Удалить
-          </button>
-        </div>
+        {canWrite || canDelete ? (
+          <div className="drawer-actions">
+            {canWrite ? (
+              <button className="btn btn-primary" type="button" onClick={onEdit}>
+                Редактировать
+              </button>
+            ) : null}
+            {canDelete ? (
+              <button className="btn btn-danger" type="button" onClick={onDelete}>
+                Удалить
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </aside>
     </div>
   );

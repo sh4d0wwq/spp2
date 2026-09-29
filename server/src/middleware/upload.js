@@ -2,6 +2,7 @@ import fs from "node:fs";
 import multer from "multer";
 import { randomBytes } from "node:crypto";
 import { ALLOWED_MIME, MAX_FILE_SIZE, MIME_TO_EXT, UPLOAD_DIR } from "../config.js";
+import { HttpError } from "../httpError.js";
 
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => {
@@ -41,20 +42,26 @@ export function handleUpload(req, res, next) {
 
     if (error instanceof multer.MulterError) {
       if (error.code === "LIMIT_FILE_SIZE") {
-        return res.status(400).json({
-          message: "Файл слишком большой. Максимальный размер — 5 МБ",
-          errors: [{ field: "cover", message: "Максимальный размер файла — 5 МБ" }],
-        });
+        return next(
+          new HttpError(413, "Файл слишком большой. Максимальный размер — 5 МБ", {
+            code: "PAYLOAD_TOO_LARGE",
+            errors: [{ field: "cover", message: "Максимальный размер файла — 5 МБ" }],
+          }),
+        );
       }
-      return res.status(400).json({
-        message: "Ошибка загрузки файла",
-        errors: [{ field: "cover", message: error.message }],
-      });
+      return next(
+        new HttpError(400, "Ошибка загрузки файла", {
+          code: "VALIDATION_ERROR",
+          errors: [{ field: "cover", message: error.message }],
+        }),
+      );
     }
 
-    return res.status(error.status || 400).json({
-      message: error.message || "Ошибка загрузки файла",
-      errors: [{ field: "cover", message: error.message }],
-    });
+    return next(
+      new HttpError(error.status || 400, error.message || "Ошибка загрузки файла", {
+        code: "VALIDATION_ERROR",
+        errors: [{ field: "cover", message: error.message || "Ошибка загрузки файла" }],
+      }),
+    );
   });
 }
